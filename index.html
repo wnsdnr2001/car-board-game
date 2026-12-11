@@ -113,7 +113,6 @@
 <script>
 const COLS = 6, ROWS = LAST / 2 + 2 - COLS; // 테두리 칸 수가 LAST 가 되게
 const COLORS = ['#ffe3e3', '#fff4c2', '#dcf5d6', '#dde9ff'];
-const COUNT = ['하나', '둘', '셋', '넷', '다섯', '여섯'];
 const HOW_MANY = ['', '한', '두', '세', '네', '다섯', '여섯'];
 const players = [
   { name: '빨간 차', color: '#e53935', pos: 0, car: null },
@@ -186,19 +185,6 @@ function showTurn() {
   draw();
 }
 
-// 휴대폰이 소리 내어 읽기. 읽기 기능이 없거나 끝 신호가 안 와도 멈추지 않게 시간 제한을 둔다.
-function say(text) {
-  const min = wait(Math.max(900, text.length * 110));
-  if (!('speechSynthesis' in window)) return min;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'ko-KR';
-  u.pitch = 1.2;
-  const end = new Promise(r => { u.onend = u.onerror = r; setTimeout(r, text.length * 200 + 1500); });
-  speechSynthesis.speak(u);
-  return Promise.all([min, end]);
-}
-
 let ac;
 function audio() {
   ac = ac || new (window.AudioContext || window.webkitAudioContext)();
@@ -225,6 +211,22 @@ function noise(dur, vol) {
   s.connect(g).connect(a.destination);
   s.start();
 }
+// 녹음해 둔 목소리(voice/이름.mp3, 대사는 game.js 의 LINES)를 틀고 끝날 때까지 기다린다.
+// 못 불러오면 소리 없이 min 만큼만 기다린다.
+const clips = {};
+const loadClip = name => clips[name] = clips[name] ||
+  fetch(`voice/${name}.mp3`).then(r => r.arrayBuffer()).then(b => audio().decodeAudioData(b)).catch(() => null);
+async function say(name, min = 500) {
+  const buf = await loadClip(name), done = wait(min);
+  if (!buf) return done;
+  const a = audio(), s = a.createBufferSource();
+  s.buffer = buf;
+  s.connect(a.destination);
+  const end = new Promise(r => { s.onended = r; setTimeout(r, buf.duration * 1000 + 500); });
+  s.start();
+  return Promise.all([done, end]);
+}
+
 const notes = (list, gap, type) => list.forEach((f, i) => sweep(f, f, 0.2, type, i * gap));
 const sfx = {
   tick: () => sweep(900, 900, 0.03, 'square', 0, 0.05),
@@ -235,19 +237,19 @@ const sfx = {
   win: () => notes([523, 659, 784, 1047, 784, 1047], 0.15, 'triangle'),
 };
 
-async function popup(icon, text, kind) {
+async function popup(icon, text, kind, clip) {
   $('pop-icon').textContent = icon;
   $('pop-text').textContent = text;
   $('pop').hidden = false;
   sfx[kind]();
-  await say(text);
+  await say(clip, 1200);
   $('pop').hidden = true;
 }
 
 async function land(p, car) {
   sfx.vroom();
   await stage(p, true);
-  await say(`${car.say || car.name}!`);
+  await say('car_' + car.file);
 }
 
 // 한 칸씩 가면서 밟는 칸의 자동차로 바뀐다
@@ -257,7 +259,7 @@ async function drive(p, to, ms, counting) {
     p.car = carAt(p.pos) || p.car;
     draw();
     sfx.step();
-    if (counting) say(COUNT[i]);
+    if (counting) say('count' + (i + 1));
     await wait(ms);
   }
 }
@@ -267,17 +269,18 @@ async function roll() {
   busy = true;
   $('dice').disabled = true;
   const me = players[cur], other = players[1 - cur];
+  Object.keys(LINES).forEach(loadClip); // 첫 터치 때 목소리를 미리 불러 둔다
   for (let i = 0; i < 8; i++) { $('num').textContent = 1 + Math.floor(Math.random() * 6); sfx.tick(); await wait(70); }
   const n = 1 + Math.floor(Math.random() * 6);
   $('num').textContent = n;
-  await say(`${HOW_MANY[n]} 칸!`);
+  await say('roll' + n);
 
   const t = playTurn(me.pos, n);
-  await drive(me, t.steps[t.steps.length - 1], 600, true);
+  await drive(me, t.steps[t.steps.length - 1], 700, true);
   if (t.car) {
     await land(me, t.car);
     if (t.car.move) {
-      await popup('🚀', `빠른 차! ${HOW_MANY[t.car.move]} 칸 더 슝!`, 'good');
+      await popup('🚀', `빠른 차! ${HOW_MANY[t.car.move]} 칸 더 슝!`, 'good', 'fast');
       await drive(me, t.end, 300, false);
       if (carAt(me.pos)) await land(me, carAt(me.pos));
     }
@@ -287,13 +290,13 @@ async function roll() {
   if (other.pos === me.pos) {
     me.el.classList.add('shake');
     other.el.classList.add('shake');
-    await popup('💥', '쾅! 부딪혔다!', 'crash');
+    await popup('💥', '쾅! 부딪혔다!', 'crash', 'crash');
     me.el.classList.remove('shake');
     other.el.classList.remove('shake');
   }
   cur = 1 - cur;
   showTurn();
-  say(`${players[cur].name} 차례!`);
+  say('turn' + cur);
   busy = false;
   $('dice').disabled = false;
 }
@@ -302,7 +305,7 @@ function win(p) {
   $('win-text').innerHTML = `${carPic(p)}<br>${p.name} 도착!<br>1등!`;
   $('win').hidden = false;
   sfx.win();
-  say(`${p.name} 도착! 일등!`);
+  say('win' + players.indexOf(p));
   for (let i = 0; i < 30; i++) {
     const c = document.createElement('div');
     c.className = 'confetti';
