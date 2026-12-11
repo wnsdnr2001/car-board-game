@@ -330,7 +330,15 @@ $('again').onclick = () => {
 };
 showTurn();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // 새 버전이 깔리면 한 번 새로 고쳐서 바로 보여 준다 (처음 설치 때는 안 함)
+  const updating = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (updating && !reloaded) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+}
 </script>
 </body>
 </html>
