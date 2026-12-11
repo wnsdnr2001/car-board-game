@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#bfe6ff">
+<title>자동차 보드게임</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: system-ui, "Malgun Gothic", sans-serif; background: #bfe6ff; color: #333;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    overflow: hidden; overscroll-behavior: none; touch-action: manipulation;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  header { height: 64px; display: flex; align-items: center; gap: 10px; font-size: 26px; font-weight: 800; }
+  header svg { width: 56px; }
+  #board {
+    position: relative; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(6, 1fr);
+    width: min(96vw, calc((100vh - 214px) * 4 / 6)); aspect-ratio: 4 / 6;
+  }
+  .cell {
+    position: relative; border: 3px solid #bfe6ff; border-radius: 14px;
+    display: flex; align-items: center; justify-content: center; font-size: min(9vw, 5vh);
+  }
+  .cell b { position: absolute; top: 3px; left: 7px; font-size: min(4.5vw, 2.6vh); color: #555; }
+  .cell.end { font-size: min(4.5vw, 2.6vh); font-weight: 800; text-align: center; }
+  .car {
+    position: absolute; width: 25%; height: calc(100% / 6); padding: 0 5% 4%;
+    display: flex; align-items: flex-end; pointer-events: none; transition: left .3s, top .3s;
+  }
+  .car.p1 { justify-content: flex-end; }
+  .car .flip { width: 46%; display: block; }
+  .car.goleft .flip { transform: scaleX(-1); }
+  .car svg { width: 100%; display: block; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+  .car.now svg { animation: bob .5s infinite alternate; }
+  .car.shake { animation: shake .4s 2; }
+  @keyframes bob { to { transform: translateY(-18%); } }
+  @keyframes shake { 25% { transform: translateX(-8%) rotate(-8deg); } 75% { transform: translateX(8%) rotate(8deg); } }
+  footer { height: 150px; display: flex; align-items: center; justify-content: center; }
+  #dice {
+    --c: #e53935; width: 124px; height: 124px; border-radius: 28px; border: 5px solid var(--c);
+    background: #fff; color: var(--c); box-shadow: 0 7px 0 var(--c); font: inherit; font-weight: 900;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1;
+  }
+  #dice:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--c); }
+  #dice:disabled { opacity: .75; }
+  #num { font-size: 72px; }
+  #dice small { font-size: 18px; margin-top: 4px; }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+  .overlay[hidden] { display: none; }
+  .card { background: #fff; border-radius: 28px; padding: 22px 28px; text-align: center; max-width: 88vw; animation: pop .25s; }
+  .card .icon { font-size: 96px; line-height: 1.1; }
+  .card .text { font-size: 28px; font-weight: 800; margin-top: 8px; word-break: keep-all; }
+  .card svg { width: 140px; }
+  #again { margin-top: 18px; font: inherit; font-size: 26px; font-weight: 800; padding: 14px 30px; border: none; border-radius: 20px; background: #43a047; color: #fff; }
+  @keyframes pop { from { transform: scale(.5); } }
+  .confetti { position: fixed; top: -60px; font-size: 40px; animation: fall linear forwards; pointer-events: none; }
+  @keyframes fall { to { transform: translateY(110vh) rotate(360deg); } }
+</style>
+</head>
+<body>
+<header id="turn"></header>
+<main id="board"></main>
+<footer><button id="dice"><span id="num">🎲</span><small>굴리기</small></button></footer>
+<div id="pop" class="overlay" hidden><div class="card"><div id="pop-icon" class="icon"></div><div id="pop-text" class="text"></div></div></div>
+<div id="win" class="overlay" hidden><div class="card"><div id="win-text" class="text"></div><button id="again">또 하기</button></div></div>
+
+<script src="game.js"></script>
+<script>
+const COLS = 4, ROWS = (LAST + 1) / COLS;
+const COLORS = ['#ffd6d6', '#fff1b8', '#d4f5d0', '#d9e8ff'];
+const COUNT = ['하나', '둘', '셋', '넷', '다섯', '여섯'];
+const HOW_MANY = ['', '한', '두', '세', '네', '다섯', '여섯'];
+const players = [
+  { name: '빨간 차', color: '#e53935', pos: 0, rest: false },
+  { name: '파란 차', color: '#1e88e5', pos: 0, rest: false },
+];
+let cur = 0, busy = false;
+
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const carSvg = color => `<svg viewBox="0 0 64 38"><path d="M4 30V27Q4 25 6 25L10 14Q12 10 18 10H40Q46 10 50 15L55 21Q60 22 60 27V30Z" fill="${color}" stroke="#333" stroke-width="2"/><rect x="17" y="13" width="11" height="8" rx="2" fill="#d6f2ff"/><path d="M31 13H41Q44 13 46 16L48 21H31Z" fill="#d6f2ff"/><circle cx="16" cy="30" r="6" fill="#333"/><circle cx="48" cy="30" r="6" fill="#333"/><circle cx="16" cy="30" r="2.5" fill="#ddd"/><circle cx="48" cy="30" r="2.5" fill="#ddd"/></svg>`;
+
+// i번 칸이 판의 어디에 있는지 (아래 줄부터 지그재그로 올라감)
+function place(i) {
+  const row = Math.floor(i / COLS), k = i % COLS;
+  return { col: row % 2 ? COLS - 1 - k : k, top: ROWS - 1 - row, goLeft: row % 2 === 1 };
+}
+
+for (let i = 0; i <= LAST; i++) {
+  const p = place(i), d = document.createElement('div');
+  d.className = 'cell';
+  d.style.gridColumn = p.col + 1;
+  d.style.gridRow = p.top + 1;
+  d.style.background = i === 0 ? '#a5e6a0' : i === LAST ? '#ffe066' : COLORS[i % COLORS.length];
+  if (i === 0) { d.classList.add('end'); d.textContent = '출발'; }
+  else if (i === LAST) { d.classList.add('end'); d.innerHTML = '🏁<br>도착'; }
+  else d.innerHTML = `<b>${i}</b>${EVENTS[i] ? EVENTS[i].icon : ''}`;
+  $('board').append(d);
+}
+players.forEach((p, n) => {
+  p.el = document.createElement('div');
+  p.el.className = 'car p' + n;
+  p.el.innerHTML = `<span class="flip">${carSvg(p.color)}</span>`;
+  $('board').append(p.el);
+});
+
+function draw() {
+  players.forEach((p, n) => {
+    const c = place(p.pos);
+    p.el.style.left = c.col * 100 / COLS + '%';
+    p.el.style.top = c.top * 100 / ROWS + '%';
+    p.el.classList.toggle('goleft', c.goLeft);
+    p.el.classList.toggle('now', n === cur);
+  });
+}
+
+function showTurn() {
+  const p = players[cur];
+  $('turn').innerHTML = `${carSvg(p.color)}<span>${p.name} 차례</span>`;
+  $('dice').style.setProperty('--c', p.color);
+  draw();
+}
+
+// 휴대폰이 소리 내어 읽기. 읽기 기능이 없거나 끝 신호가 안 와도 멈추지 않게 시간 제한을 둔다.
+function say(text) {
+  const min = wait(Math.max(900, text.length * 110));
+  if (!('speechSynthesis' in window)) return min;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ko-KR';
+  u.pitch = 1.2;
+  const end = new Promise(r => { u.onend = u.onerror = r; setTimeout(r, text.length * 200 + 1500); });
+  speechSynthesis.speak(u);
+  return Promise.all([min, end]);
+}
+
+let ac;
+function audio() {
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(freq, dur, type = 'square', when = 0, vol = 0.12) {
+  const a = audio(), o = a.createOscillator(), g = a.createGain(), t = a.currentTime + when;
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(a.destination);
+  o.start(t);
+  o.stop(t + dur);
+}
+function noise(dur, vol) {
+  const a = audio(), b = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 2;
+  const s = a.createBufferSource(), g = a.createGain();
+  g.gain.value = vol;
+  s.buffer = b;
+  s.connect(g).connect(a.destination);
+  s.start();
+}
+const notes = (list, gap, type) => list.forEach((f, i) => tone(f, 0.2, type, i * gap));
+const sfx = {
+  tick: () => tone(900, 0.03, 'square', 0, 0.05),
+  step: () => tone(520, 0.08),
+  good: () => notes([523, 659, 784, 1047], 0.09, 'triangle'),
+  bad: () => notes([392, 330, 262], 0.13, 'sawtooth'),
+  fun: () => notes([784, 988], 0.12, 'triangle'),
+  crash: () => { noise(0.5, 0.6); tone(90, 0.4, 'sawtooth', 0, 0.3); },
+  win: () => notes([523, 659, 784, 1047, 784, 1047], 0.15, 'triangle'),
+};
+const kindOf = ev => ev.move > 0 || ev.again ? 'good' : ev.move < 0 || ev.rest ? 'bad' : 'fun';
+
+async function popup(icon, text, kind) {
+  $('pop-icon').textContent = icon;
+  $('pop-text').textContent = text;
+  $('pop').hidden = false;
+  sfx[kind]();
+  await say(text);
+  $('pop').hidden = true;
+}
+
+async function roll() {
+  if (busy) return;
+  busy = true;
+  $('dice').disabled = true;
+  const me = players[cur], other = players[1 - cur];
+  for (let i = 0; i < 8; i++) { $('num').textContent = 1 + Math.floor(Math.random() * 6); sfx.tick(); await wait(70); }
+  const n = 1 + Math.floor(Math.random() * 6);
+  $('num').textContent = n;
+  await say(`${HOW_MANY[n]} 칸!`);
+
+  const t = playTurn(me.pos, n);
+  for (let i = 0; i < t.steps.length; i++) {
+    me.pos = t.steps[i];
+    draw();
+    sfx.step();
+    say(COUNT[i]);
+    await wait(600);
+  }
+  if (t.ev) {
+    await popup(t.ev.icon, t.ev.say, kindOf(t.ev));
+    while (me.pos !== t.end) { me.pos += Math.sign(t.end - me.pos); draw(); sfx.step(); await wait(300); }
+    if (t.ev.rest) me.rest = true;
+  }
+  if (t.won) return win(me);
+
+  if (other.pos === me.pos && me.pos > 0) {
+    me.el.classList.add('shake');
+    other.el.classList.add('shake');
+    await popup('💥', '쾅! 부딪혔다!', 'crash');
+    me.el.classList.remove('shake');
+    other.el.classList.remove('shake');
+  }
+  if (!(t.ev && t.ev.again)) {
+    if (other.rest) { other.rest = false; await popup('🚦', `${other.name}는 이번에 쉬어요.`, 'bad'); }
+    else cur = 1 - cur;
+  }
+  showTurn();
+  say(`${players[cur].name} 차례!`);
+  busy = false;
+  $('dice').disabled = false;
+}
+
+function win(p) {
+  $('win-text').innerHTML = `${carSvg(p.color)}<br>${p.name} 도착!<br>1등!`;
+  $('win').hidden = false;
+  sfx.win();
+  say(`${p.name} 도착! 일등!`);
+  for (let i = 0; i < 30; i++) {
+    const c = document.createElement('div');
+    c.className = 'confetti';
+    c.textContent = ['🎉', '⭐', '🎈', '🏆'][i % 4];
+    c.style.left = Math.random() * 95 + 'vw';
+    c.style.animationDuration = 2 + Math.random() * 2 + 's';
+    c.style.animationDelay = Math.random() * 1.5 + 's';
+    document.body.append(c);
+  }
+}
+
+$('dice').onclick = roll;
+$('again').onclick = () => {
+  players.forEach(p => { p.pos = 0; p.rest = false; });
+  cur = 0;
+  document.querySelectorAll('.confetti').forEach(c => c.remove());
+  $('num').textContent = '🎲';
+  $('win').hidden = true;
+  showTurn();
+  busy = false;
+  $('dice').disabled = false;
+};
+showTurn();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
