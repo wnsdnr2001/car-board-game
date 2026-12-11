@@ -1,15 +1,23 @@
 // 규칙 점검: node test.js
 const assert = require('assert');
-const { LAST, EVENTS, playTurn } = require('./game.js');
+const fs = require('fs');
+const path = require('path');
+const { CARS, LAST, carAt, playTurn } = require('./game.js');
 
-for (const k in EVENTS) {
-  const i = +k, e = EVENTS[k];
-  assert(i > 0 && i < LAST, `${i}번 칸: 출발과 도착 사이여야 함`);
-  assert(e.icon && e.say, `${i}번 칸: 그림과 말이 있어야 함`);
-  const t = playTurn(i - 1, 1);
-  assert.strictEqual(t.ev, e);
-  assert.strictEqual(t.end, Math.max(0, Math.min(LAST, i + (e.move || 0))), `${i}번 칸 이동`);
-}
+assert(LAST % 2 === 0, '칸 수(자동차 수 + 1)가 짝수여야 사각형 테두리가 맞음');
+const files = new Set();
+CARS.forEach((c, i) => {
+  assert(c.file && c.brand && c.short && c.name, `${i + 1}번 칸: 빠진 정보`);
+  assert(!files.has(c.file), `${c.file}: 같은 자동차가 두 번`);
+  files.add(c.file);
+  assert(fs.existsSync(path.join(__dirname, 'cars', c.file + '.webp')), `${c.file}.webp 사진 없음`);
+  assert(/^[가-힣 .,!]+$/.test(c.say || c.name), `${c.name}: 소리 내어 읽을 말은 한글로`);
+  const t = playTurn(i, 1);
+  assert.strictEqual(t.car, c);
+  assert.strictEqual(t.end, Math.min(LAST, i + 1 + (c.move || 0)), `${c.name} 이동`);
+});
+assert.strictEqual(carAt(0), null);
+assert.strictEqual(carAt(LAST), null);
 
 const over = playTurn(LAST - 1, 6); // 도착을 넘으면 도착에서 멈춤
 assert.deepStrictEqual(over.steps, [LAST]);
